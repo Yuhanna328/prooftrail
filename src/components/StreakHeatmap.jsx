@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import { ArrowLeftIcon } from "./Icons";
 
 const MONTH_NAMES = [
   "Jan",
@@ -24,9 +25,14 @@ export function toLocalDateKey(dateObj) {
 }
 
 export function calculateStreakStats(logs) {
+  const todayKey = toLocalDateKey(new Date());
   const countsByDate = {};
+  let validCount = 0;
+
   logs.forEach((log) => {
+    if (log.logged_date > todayKey) return;
     countsByDate[log.logged_date] = (countsByDate[log.logged_date] || 0) + 1;
+    validCount += 1;
   });
 
   let currentStreak = 0;
@@ -60,11 +66,17 @@ export function calculateStreakStats(logs) {
     countsByDate,
     currentStreak,
     longestStreak,
-    totalEntries: logs.length,
+    totalEntries: validCount,
   };
 }
 
-export default function StreakHeatmap({ logs, selectedDate, onSelectDate }) {
+export default function StreakHeatmap({
+  logs,
+  selectedDate,
+  onSelectDate,
+  onBack,
+  profileName,
+}) {
   const { countsByDate, currentStreak, longestStreak, totalEntries } = useMemo(
     () => calculateStreakStats(logs),
     [logs],
@@ -72,10 +84,11 @@ export default function StreakHeatmap({ logs, selectedDate, onSelectDate }) {
 
   const { weeks, monthLabels } = useMemo(() => {
     const today = new Date();
+    const todayKey = toLocalDateKey(today);
     const endSunday = new Date(today);
     endSunday.setDate(today.getDate() - today.getDay());
 
-    const totalWeeks = 30;
+    const totalWeeks = 35;
     const grid = [];
     const months = [];
     let lastLabeledMonth = -1;
@@ -88,7 +101,7 @@ export default function StreakHeatmap({ logs, selectedDate, onSelectDate }) {
         const cellDate = new Date(endSunday);
         cellDate.setDate(endSunday.getDate() - w * 7 + dayIdx);
         const key = toLocalDateKey(cellDate);
-        const isFuture = cellDate > today;
+        const isFuture = key > todayKey;
         const count = isFuture ? 0 : countsByDate[key] || 0;
 
         let level = 0;
@@ -120,98 +133,106 @@ export default function StreakHeatmap({ logs, selectedDate, onSelectDate }) {
   }, [countsByDate]);
 
   return (
-    <div className="heatmap-drawer">
-      <div className="heatmap-stats-row">
-        <div className="stat-box">
-          <span className="stat-label">Current Streak</span>
-          <span className="stat-value mono">{currentStreak} days</span>
-        </div>
-        <div className="stat-box">
-          <span className="stat-label">Longest Streak</span>
-          <span className="stat-value mono">{longestStreak} days</span>
-        </div>
-        <div className="stat-box">
-          <span className="stat-label">Total Proofs</span>
-          <span className="stat-value mono">{totalEntries}</span>
-        </div>
-        {selectedDate && (
-          <button
-            type="button"
-            className="clear-date-btn"
-            onClick={() => onSelectDate(null)}
-          >
-            Filtered: {selectedDate} ✕
-          </button>
-        )}
+    <section className="focused-page">
+      <div className="focused-page-top">
+        <button type="button" className="ghost-btn" onClick={onBack}>
+          <ArrowLeftIcon />
+          <span>Back to Trail</span>
+        </button>
+        <span className="feed-meta">{profileName}</span>
       </div>
 
-      <div className="heatmap-scroll">
-        <div className="heatmap-layout">
-          <div className="heatmap-days-col">
-            {DAY_LABELS.map((label, idx) => (
-              <span key={idx} className="heatmap-day-label">
-                {label}
-              </span>
-            ))}
+      <div className="heatmap-panel">
+        <div className="heatmap-stats-row">
+          <div className="stat-box">
+            <span className="stat-label">Current Streak</span>
+            <span className="stat-value mono">{currentStreak} days</span>
           </div>
-
-          <div className="heatmap-grid-wrap">
-            <div
-              className="heatmap-grid"
-              role="grid"
-              aria-label="Activity streak heatmap"
+          <div className="stat-box">
+            <span className="stat-label">Longest Streak</span>
+            <span className="stat-value mono">{longestStreak} days</span>
+          </div>
+          <div className="stat-box">
+            <span className="stat-label">Total Proofs</span>
+            <span className="stat-value mono">{totalEntries}</span>
+          </div>
+          {selectedDate && (
+            <button
+              type="button"
+              className="clear-date-btn"
+              onClick={() => onSelectDate(null)}
             >
-              {weeks.map((week, wIdx) => (
-                <div key={wIdx} className="heatmap-col">
-                  {week.map((day) => (
-                    <button
-                      key={day.key}
-                      type="button"
-                      disabled={day.isFuture}
-                      onClick={() =>
-                        onSelectDate(selectedDate === day.key ? null : day.key)
-                      }
-                      className={`heat-cell level-${day.level} ${
-                        day.isFuture ? "future" : ""
-                      } ${selectedDate === day.key ? "selected" : ""}`}
-                      title={
-                        day.isFuture
-                          ? ""
-                          : `${day.key}: ${day.count} ${
-                              day.count === 1 ? "entry" : "entries"
-                            }`
-                      }
-                    />
-                  ))}
-                </div>
-              ))}
-            </div>
+              Clear {selectedDate} ✕
+            </button>
+          )}
+        </div>
 
-            <div className="heatmap-months-row">
-              {monthLabels.map((mLabel, idx) => (
-                <span key={idx} className="heatmap-month-slot">
-                  {mLabel}
+        <div className="heatmap-scroll">
+          <div className="heatmap-layout">
+            <div className="heatmap-days-col">
+              {DAY_LABELS.map((label, idx) => (
+                <span key={idx} className="heatmap-day-label">
+                  {label}
                 </span>
               ))}
             </div>
+
+            <div className="heatmap-grid-wrap">
+              <div
+                className="heatmap-grid"
+                role="grid"
+                aria-label="Activity streak heatmap"
+              >
+                {weeks.map((week, wIdx) => (
+                  <div key={wIdx} className="heatmap-col">
+                    {week.map((day) => (
+                      <button
+                        key={day.key}
+                        type="button"
+                        disabled={day.isFuture}
+                        onClick={() => onSelectDate(day.key)}
+                        className={`heat-cell level-${day.level} ${
+                          day.isFuture ? "future" : ""
+                        } ${selectedDate === day.key ? "selected" : ""}`}
+                        title={
+                          day.isFuture
+                            ? ""
+                            : `${day.key}: ${day.count} ${
+                                day.count === 1 ? "entry" : "entries"
+                              }`
+                        }
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+
+              <div className="heatmap-months-row">
+                {monthLabels.map((mLabel, idx) => (
+                  <span key={idx} className="heatmap-month-slot">
+                    {mLabel}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="heatmap-footer">
+          <span className="heatmap-hint">
+            Click any date square to jump straight to that day&apos;s entries
+          </span>
+          <div className="heatmap-legend">
+            <span>Less</span>
+            <span className="heat-cell level-0" />
+            <span className="heat-cell level-1" />
+            <span className="heat-cell level-2" />
+            <span className="heat-cell level-3" />
+            <span className="heat-cell level-4" />
+            <span>More</span>
           </div>
         </div>
       </div>
-
-      <div className="heatmap-footer">
-        <span className="heatmap-hint">
-          Click any square to filter entries by date
-        </span>
-        <div className="heatmap-legend">
-          <span>Less</span>
-          <span className="heat-cell level-0" />
-          <span className="heat-cell level-1" />
-          <span className="heat-cell level-2" />
-          <span className="heat-cell level-3" />
-          <span className="heat-cell level-4" />
-          <span>More</span>
-        </div>
-      </div>
-    </div>
+    </section>
   );
 }

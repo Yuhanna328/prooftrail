@@ -6,29 +6,26 @@ import StreakHeatmap, {
 } from "./components/StreakHeatmap";
 import AuthModal from "./components/AuthModal";
 import EntryModal from "./components/EntryModal";
+import SettingsPage from "./components/SettingsPage";
+import FeedbackModal from "./components/FeedbackModal";
 import {
+  ArrowLeftIcon,
   BrandLogo,
-  CameraIcon,
   EditIcon,
   ExternalLinkIcon,
   FlameIcon,
-  GlobeIcon,
-  LockIcon,
+  LinkIcon,
+  MessageIcon,
   MoonIcon,
   PlusIcon,
   PowerIcon,
   SearchIcon,
   SunIcon,
+  TagIcon,
   TrashIcon,
 } from "./components/Icons";
 
-const BASE_CATEGORIES = [
-  "DSA",
-  "Aptitude",
-  "Cybersecurity",
-  "Projects",
-  "Academics",
-];
+export const BRAND_NAME = "ProofTrail";
 
 function formatDateHeading(dateStr) {
   const todayKey = toLocalDateKey(new Date());
@@ -69,23 +66,34 @@ export default function App() {
     () => localStorage.getItem("pt-theme") || "dark",
   );
   const [session, setSession] = useState(null);
-  const [myProfile, setMyProfile] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isRecoveryMode, setIsRecoveryMode] = useState(false);
 
-  const [publicProfiles, setPublicProfiles] = useState([]);
+  const [myProfile, setMyProfile] = useState(null);
+  const [visibleProfiles, setVisibleProfiles] = useState([]);
   const [viewedProfile, setViewedProfile] = useState(null);
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [sharedGateNotice, setSharedGateNotice] = useState("");
+
+  const [activeView, setActiveView] = useState("trail");
+  const [selectedDate, setSelectedDate] = useState(null);
+  const [selectedCategory, setSelectedCategory] = useState("All");
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
 
-  const [heatmapOpen, setHeatmapOpen] = useState(false);
-  const [selectedDate, setSelectedDate] = useState(null);
-  const [selectedCategory, setSelectedCategory] = useState("All");
+  const [addingTag, setAddingTag] = useState(false);
+  const [tagDraft, setTagDraft] = useState("");
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState("login");
   const [showEntryModal, setShowEntryModal] = useState(false);
   const [editingEntry, setEditingEntry] = useState(null);
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [dismissMobileHint, setDismissMobileHint] = useState(false);
+  const [reportedIds, setReportedIds] = useState({});
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -93,13 +101,27 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (data.session) {
+        const { data: userCheck, error } = await supabase.auth.getUser();
+        if (error || !userCheck?.user) {
+          await supabase.auth.signOut();
+          setSession(null);
+          setAuthReady(true);
+          return;
+        }
+      }
       setSession(data.session);
+      setAuthReady(true);
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, newSession) => {
+      (event, newSession) => {
         setSession(newSession);
+        setAuthReady(true);
+        if (event === "PASSWORD_RECOVERY") {
+          setIsRecoveryMode(true);
+        }
       },
     );
 
@@ -108,14 +130,25 @@ export default function App() {
 
   async function loadAppData(targetProfileId = null) {
     setLoading(true);
+    setSharedGateNotice("");
     try {
-      const { data: profilesList } = await supabase
+      const requestedHandle = new URLSearchParams(window.location.search)
+        .get("u")
+        ?.trim()
+        .toLowerCase();
+
+      let query = supabase
         .from("profiles")
         .select("*")
         .order("created_at", { ascending: true });
 
+      if (!session?.user) {
+        query = query.eq("visibility", "public");
+      }
+
+      const { data: profilesList } = await query;
       const allVisible = profilesList || [];
-      setPublicProfiles(allVisible);
+      setVisibleProfiles(allVisible);
 
       let currentMine = null;
       if (session?.user) {
@@ -128,14 +161,33 @@ export default function App() {
       let activeProfile = null;
       if (targetProfileId) {
         activeProfile =
-          allVisible.find((p) => p.id === targetProfileId) || null;
-      } else if (viewedProfile) {
+          allVisible.find((p) => p.id === targetProfileId) ||
+          currentMine ||
+          null;
+      } else if (requestedHandle) {
         activeProfile =
-          allVisible.find((p) => p.id === viewedProfile.id) || null;
-      }
-
-      if (!activeProfile) {
-        activeProfile = currentMine || allVisible[0] || null;
+          allVisible.find(
+            (p) => p.username.toLowerCase() === requestedHandle,
+          ) || null;
+        if (!activeProfile) {
+          setSharedGateNotice(
+            session
+              ? `@${requestedHandle}'s trail is private or does not exist.`
+              : `@${requestedHandle}'s trail requires an account to view or is private.`,
+          );
+          if (currentMine) {
+            window.history.replaceState(null, "", "/");
+            activeProfile = currentMine;
+          }
+        }
+      } else if (session?.user) {
+        activeProfile =
+          allVisible.find((p) => p.id === viewedProfile?.id) ||
+          currentMine ||
+          allVisible[0] ||
+          null;
+      } else {
+        activeProfile = allVisible[0] || null;
       }
 
       setViewedProfile(activeProfile);
@@ -158,8 +210,9 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (!authReady) return;
     loadAppData();
-  }, [session]);
+  }, [session, authReady]);
 
   const isOwner = Boolean(
     session?.user && viewedProfile && session.user.id === viewedProfile.id,
@@ -171,10 +224,19 @@ export default function App() {
         setShowEntryModal(false);
         setEditingEntry(null);
         setShowAuthModal(false);
+        setShowFeedbackModal(false);
         return;
       }
 
-      if (!isOwner || showEntryModal || showAuthModal) return;
+      if (
+        !isOwner ||
+        activeView !== "trail" ||
+        showEntryModal ||
+        showAuthModal ||
+        showFeedbackModal
+      ) {
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const activeTag = document.activeElement?.tagName;
@@ -196,12 +258,20 @@ export default function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOwner, showEntryModal, showAuthModal]);
+  }, [isOwner, activeView, showEntryModal, showAuthModal, showFeedbackModal]);
 
   const { currentStreak, longestStreak, totalEntries } = useMemo(
     () => calculateStreakStats(logs),
     [logs],
   );
+
+  const userTags = useMemo(() => {
+    const set = new Set(viewedProfile?.custom_tags || []);
+    logs.forEach((item) => {
+      if (item.category) set.add(item.category);
+    });
+    return Array.from(set);
+  }, [viewedProfile, logs]);
 
   const categoryCounts = useMemo(() => {
     const counts = { All: logs.length };
@@ -211,38 +281,29 @@ export default function App() {
     return counts;
   }, [logs]);
 
-  const dynamicCategories = useMemo(() => {
-    const customSet = new Set();
-    logs.forEach((item) => {
-      if (
-        item.category &&
-        !BASE_CATEGORIES.includes(item.category) &&
-        item.category !== "Other"
-      ) {
-        customSet.add(item.category);
-      }
-    });
-    return ["All", ...BASE_CATEGORIES, "Other", ...Array.from(customSet)];
-  }, [logs]);
-
   const matchingProfiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return publicProfiles;
-    return publicProfiles.filter(
+    if (!q) return visibleProfiles;
+    return visibleProfiles.filter(
       (p) =>
         p.username.toLowerCase().includes(q) ||
         (p.display_name && p.display_name.toLowerCase().includes(q)),
     );
-  }, [publicProfiles, searchQuery]);
+  }, [visibleProfiles, searchQuery]);
 
   const filteredLogs = useMemo(() => {
     return logs.filter((item) => {
       if (selectedDate && item.logged_date !== selectedDate) return false;
-      if (selectedCategory !== "All" && item.category !== selectedCategory)
+      if (
+        isOwner &&
+        selectedCategory !== "All" &&
+        item.category !== selectedCategory
+      ) {
         return false;
+      }
       return true;
     });
-  }, [logs, selectedDate, selectedCategory]);
+  }, [logs, selectedDate, isOwner, selectedCategory]);
 
   const groupedLogs = useMemo(() => {
     const groups = {};
@@ -253,48 +314,156 @@ export default function App() {
     return Object.entries(groups).sort((a, b) => b[0].localeCompare(a[0]));
   }, [filteredLogs]);
 
-  async function handleTogglePrivacy() {
-    if (!myProfile) return;
-    const nextValue = !myProfile.is_private;
-    const { error } = await supabase
-      .from("profiles")
-      .update({ is_private: nextValue })
-      .eq("id", myProfile.id);
-
-    if (!error) {
-      loadAppData(myProfile.id);
+  function openProfile(profile) {
+    if (!profile) return;
+    setSelectedDate(null);
+    setSelectedCategory("All");
+    setActiveView("trail");
+    if (profile.id === session?.user?.id) {
+      window.history.replaceState(null, "", "/");
+    } else {
+      window.history.replaceState(null, "", `/?u=${profile.username}`);
     }
+    loadAppData(profile.id);
   }
 
-  async function handleUpdateAvatar() {
+  async function ensureSavedTag(tagName) {
     if (!myProfile) return;
-    const url = window.prompt(
-      "Paste profile image URL (or leave blank to use initials):",
-      myProfile.avatar_url || "",
-    );
-    if (url === null) return;
-    const { error } = await supabase
+    const clean = tagName.trim();
+    if (!clean) return;
+    const existing = myProfile.custom_tags || [];
+    if (existing.includes(clean)) return;
+
+    await supabase
       .from("profiles")
-      .update({ avatar_url: url.trim() || null })
+      .update({ custom_tags: [...existing, clean] })
+      .eq("id", myProfile.id);
+  }
+
+  async function handleAddTagSubmit(e) {
+    e.preventDefault();
+    const clean = tagDraft.trim();
+    if (!clean || !myProfile) return;
+    await ensureSavedTag(clean);
+    setTagDraft("");
+    setAddingTag(false);
+    await loadAppData(myProfile.id);
+  }
+
+  async function handleRenameTag(oldTag) {
+    if (!myProfile) return;
+    const nextRaw = window.prompt("Rename tag:", oldTag);
+    if (nextRaw === null) return;
+    const nextTag = nextRaw.trim();
+    if (!nextTag || nextTag === oldTag) return;
+
+    const currentTags = Array.from(
+      new Set([...(myProfile.custom_tags || []), ...userTags]),
+    );
+    const updatedTags = Array.from(
+      new Set(currentTags.map((t) => (t === oldTag ? nextTag : t))),
+    );
+
+    await supabase
+      .from("logs")
+      .update({ category: nextTag })
+      .eq("user_id", myProfile.id)
+      .eq("category", oldTag);
+
+    await supabase
+      .from("profiles")
+      .update({ custom_tags: updatedTags })
       .eq("id", myProfile.id);
 
-    if (!error) {
-      loadAppData(myProfile.id);
+    if (selectedCategory === oldTag) setSelectedCategory(nextTag);
+    await loadAppData(myProfile.id);
+  }
+
+  async function handleDeleteTag(tagName) {
+    if (!myProfile) return;
+    const count = categoryCounts[tagName] || 0;
+    const confirmMsg =
+      count > 0
+        ? `Remove tag "${tagName}"? Its ${count} ${
+            count === 1 ? "entry" : "entries"
+          } will be moved to "General".`
+        : `Remove tag "${tagName}"?`;
+
+    if (!window.confirm(confirmMsg)) return;
+
+    const updatedTags = (myProfile.custom_tags || []).filter(
+      (t) => t !== tagName,
+    );
+    if (count > 0 && !updatedTags.includes("General")) {
+      updatedTags.push("General");
     }
+
+    if (count > 0) {
+      await supabase
+        .from("logs")
+        .update({ category: "General" })
+        .eq("user_id", myProfile.id)
+        .eq("category", tagName);
+    }
+
+    await supabase
+      .from("profiles")
+      .update({ custom_tags: updatedTags })
+      .eq("id", myProfile.id);
+
+    if (selectedCategory === tagName) setSelectedCategory("All");
+    await loadAppData(myProfile.id);
   }
 
   async function handleDeleteEntry(entryId) {
     if (!window.confirm("Delete this entry?")) return;
     const { error } = await supabase.from("logs").delete().eq("id", entryId);
     if (!error) {
-      loadAppData(viewedProfile.id);
+      await loadAppData(viewedProfile.id);
+    }
+  }
+
+  async function handleReportProfile(profile) {
+    if (!profile || reportedIds[profile.id]) return;
+    const reason = window.prompt(
+      `Report @${profile.username} for inappropriate username, bio, or entries:`,
+    );
+    if (!reason || !reason.trim()) return;
+
+    const { error } = await supabase.from("reports").insert({
+      reported_profile_id: profile.id,
+      reported_username: profile.username,
+      reporter_id: session?.user?.id || null,
+      reason: reason.trim(),
+    });
+
+    if (!error) {
+      setReportedIds((prev) => ({ ...prev, [profile.id]: true }));
+      window.alert(
+        "Report submitted. Thank you for helping keep ProofTrail clean.",
+      );
     }
   }
 
   async function handleSignOut() {
     await supabase.auth.signOut();
+    window.history.replaceState(null, "", "/");
     setViewedProfile(null);
+    setMyProfile(null);
+    setActiveView("trail");
   }
+
+  function handleCopyProfileLink() {
+    if (!viewedProfile) return;
+    const link = `${window.location.origin}/?u=${viewedProfile.username}`;
+    navigator.clipboard.writeText(link);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 1800);
+  }
+
+  const isGuestDirectLink =
+    !session && Boolean(new URLSearchParams(window.location.search).get("u"));
+  const showLandingAuth = !viewedProfile && (!session || !myProfile);
 
   return (
     <div className="app-shell">
@@ -306,64 +475,71 @@ export default function App() {
             onClick={() => {
               setSelectedDate(null);
               setSelectedCategory("All");
-              if (myProfile) loadAppData(myProfile.id);
+              setActiveView("trail");
+              if (myProfile) {
+                window.history.replaceState(null, "", "/");
+                loadAppData(myProfile.id);
+              }
             }}
           >
-            <BrandLogo size={28} />
-            <span>ProofTrail</span>
+            <BrandLogo size={30} />
+            <span>{BRAND_NAME}</span>
           </button>
 
           <div className="nav-right">
-            <div className="search-wrap">
-              <div className="search-field">
-                <span className="search-icon">
-                  <SearchIcon />
-                </span>
-                <input
-                  type="text"
-                  className="search-input"
-                  placeholder="Search users..."
-                  value={searchQuery}
-                  onFocus={() => setSearchFocused(true)}
-                  onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </div>
-
-              {searchFocused && matchingProfiles.length > 0 && (
-                <div className="search-dropdown">
-                  {matchingProfiles.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className="search-item"
-                      onMouseDown={() => {
-                        setSelectedDate(null);
-                        setSelectedCategory("All");
-                        setSearchQuery("");
-                        setSearchFocused(false);
-                        loadAppData(p.id);
-                      }}
-                    >
-                      <Avatar profile={p} />
-                      <div>
-                        <div style={{ fontWeight: 600 }}>
-                          {p.display_name || p.username}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: "0.75rem",
-                            color: "var(--text-muted)",
-                          }}
-                        >
-                          @{p.username}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
+            {viewedProfile && (
+              <div className="search-wrap">
+                <div className="search-field">
+                  <span className="search-icon">
+                    <SearchIcon />
+                  </span>
+                  <input
+                    type="text"
+                    className="search-input"
+                    placeholder="Search users..."
+                    value={searchQuery}
+                    onFocus={() => setSearchFocused(true)}
+                    onBlur={() =>
+                      setTimeout(() => setSearchFocused(false), 180)
+                    }
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
                 </div>
-              )}
-            </div>
+
+                {searchFocused && matchingProfiles.length > 0 && (
+                  <div className="search-dropdown">
+                    {matchingProfiles.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="search-item"
+                        onMouseDown={() => {
+                          setSearchQuery("");
+                          setSearchFocused(false);
+                          openProfile(p);
+                        }}
+                      >
+                        <Avatar profile={p} />
+                        <div>
+                          <div style={{ fontWeight: 600 }}>
+                            {p.display_name || p.username}{" "}
+                            {p.id === session?.user?.id ? "(You)" : ""}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: "0.75rem",
+                              color: "var(--text-muted)",
+                            }}
+                          >
+                            @{p.username}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="tooltip-wrap">
               <button
@@ -381,23 +557,29 @@ export default function App() {
               </span>
             </div>
 
-            <div className="tooltip-wrap">
-              <button
-                type="button"
-                className={`icon-btn ${heatmapOpen ? "active" : ""}`}
-                onClick={() => setHeatmapOpen((prev) => !prev)}
-                aria-label="Toggle streak heatmap"
-              >
-                <FlameIcon active={currentStreak > 0} />
-                <span
-                  className="mono"
-                  style={{ fontSize: "0.85rem", fontWeight: 600 }}
+            {viewedProfile && (
+              <div className="tooltip-wrap">
+                <button
+                  type="button"
+                  className={`icon-btn ${activeView === "heatmap" ? "active" : ""}`}
+                  onClick={() =>
+                    setActiveView((prev) =>
+                      prev === "heatmap" ? "trail" : "heatmap",
+                    )
+                  }
+                  aria-label="Toggle streak heatmap"
                 >
-                  {currentStreak}
-                </span>
-              </button>
-              <span className="tooltip-box">Activity heatmap</span>
-            </div>
+                  <FlameIcon active={currentStreak > 0} />
+                  <span
+                    className="mono"
+                    style={{ fontSize: "0.85rem", fontWeight: 600 }}
+                  >
+                    {currentStreak}
+                  </span>
+                </button>
+                <span className="tooltip-box">Activity heatmap</span>
+              </div>
+            )}
 
             {isOwner && (
               <div className="tooltip-wrap">
@@ -423,14 +605,18 @@ export default function App() {
                 <div className="tooltip-wrap">
                   <button
                     type="button"
-                    className="icon-btn"
+                    className={`icon-btn ${activeView === "settings" ? "active" : ""}`}
                     style={{ padding: "2px" }}
-                    onClick={() => loadAppData(myProfile.id)}
-                    aria-label="My profile"
+                    onClick={() =>
+                      setActiveView((prev) =>
+                        prev === "settings" ? "trail" : "settings",
+                      )
+                    }
+                    aria-label="Profile and account settings"
                   >
                     <Avatar profile={myProfile} />
                   </button>
-                  <span className="tooltip-box">@{myProfile.username}</span>
+                  <span className="tooltip-box">Profile &amp; Settings</span>
                 </div>
 
                 <div className="tooltip-wrap">
@@ -446,290 +632,467 @@ export default function App() {
                 </div>
               </>
             ) : (
-              <button
-                type="button"
-                className="primary-btn"
-                onClick={() => setShowAuthModal(true)}
-              >
-                Sign In
-              </button>
+              !showLandingAuth && (
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    onClick={() => {
+                      setAuthModalMode("login");
+                      setShowAuthModal(true);
+                    }}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-btn"
+                    onClick={() => {
+                      setAuthModalMode("register");
+                      setShowAuthModal(true);
+                    }}
+                  >
+                    Sign Up
+                  </button>
+                </div>
+              )
             )}
           </div>
         </div>
-
-        {heatmapOpen && (
-          <div className="heatmap-drawer-wrap">
-            <StreakHeatmap
-              logs={logs}
-              selectedDate={selectedDate}
-              onSelectDate={setSelectedDate}
-            />
-          </div>
-        )}
       </header>
 
-      <div className="workspace-grid">
-        <aside className="left-sidebar">
-          <div className="side-card">
-            <div className="side-heading">Tags</div>
-            <nav className="tag-nav" aria-label="Filter by category">
-              {dynamicCategories.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`tag-nav-btn ${selectedCategory === cat ? "active" : ""}`}
-                  onClick={() => setSelectedCategory(cat)}
-                >
-                  <span>{cat}</span>
-                  <span className="tag-count">{categoryCounts[cat] || 0}</span>
-                </button>
-              ))}
-            </nav>
-          </div>
+      {!dismissMobileHint && (
+        <div className="mobile-desktop-hint">
+          <span>
+            Best experienced on a laptop or desktop for the full workspace.
+          </span>
+          <button
+            type="button"
+            onClick={() => setDismissMobileHint(true)}
+            aria-label="Dismiss notice"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
+      {isRecoveryMode ? (
+        <AuthModal
+          brandName={BRAND_NAME}
+          inline
+          initialMode="recovery"
+          onSuccess={() => {
+            setIsRecoveryMode(false);
+            loadAppData();
+          }}
+        />
+      ) : !authReady || (loading && !viewedProfile && !showLandingAuth) ? (
+        <div className="landing-shell">
+          <div className="empty-state">Loading {BRAND_NAME}...</div>
+        </div>
+      ) : showLandingAuth ? (
+        <AuthModal
+          brandName={BRAND_NAME}
+          inline
+          initialMode="login"
+          notice={sharedGateNotice}
+          onSuccess={() => {
+            window.history.replaceState(null, "", "/");
+            loadAppData();
+          }}
+        />
+      ) : activeView === "settings" && myProfile ? (
+        <SettingsPage
+          profile={myProfile}
+          userEmail={session?.user?.email || ""}
+          onBack={() => setActiveView("trail")}
+          onUpdated={() => loadAppData(myProfile.id)}
+        />
+      ) : activeView === "heatmap" && viewedProfile ? (
+        <StreakHeatmap
+          logs={logs}
+          selectedDate={selectedDate}
+          profileName={`${viewedProfile.display_name || viewedProfile.username} (@${viewedProfile.username})`}
+          onBack={() => setActiveView("trail")}
+          onSelectDate={(dateKey) => {
+            setSelectedDate(dateKey);
+            if (dateKey) setActiveView("trail");
+          }}
+        />
+      ) : (
+        <div className={`trail-stage ${!isOwner ? "no-left-rail" : ""}`}>
           {isOwner && (
-            <div className="side-card shortcut-card">
-              <div
-                className="side-heading"
-                style={{ marginBottom: "4px", padding: 0 }}
-              >
-                Shortcuts
+            <aside className="edge-rail edge-left" aria-label="Tags sidebar">
+              <div className="rail-collapsed-strip">
+                <TagIcon />
+                <span className="rail-vertical-label">Tags</span>
               </div>
-              <div className="shortcut-row">
-                <span>New entry</span>
-                <span className="kbd-subtle">N</span>
-              </div>
-              <div className="shortcut-row">
-                <span>Close popup</span>
-                <span className="kbd-subtle">Esc</span>
-              </div>
-            </div>
-          )}
-        </aside>
 
-        <main className="center-feed">
-          <div className="feed-header">
-            <div>
-              <h1 className="feed-title">
-                {selectedCategory === "All" ? "Daily Trail" : selectedCategory}
-              </h1>
-              <p className="feed-meta">
-                {filteredLogs.length}{" "}
-                {filteredLogs.length === 1 ? "entry" : "entries"}
-                {selectedDate ? ` on ${selectedDate}` : ""}
-              </p>
-            </div>
+              <div className="rail-expanded-body">
+                <div>
+                  <div className="side-heading">Tags</div>
+                  <nav className="tag-nav">
+                    <button
+                      type="button"
+                      className={`tag-nav-btn ${selectedCategory === "All" ? "active" : ""}`}
+                      onClick={() => setSelectedCategory("All")}
+                    >
+                      <span>All</span>
+                      <span className="tag-count">
+                        {categoryCounts.All || 0}
+                      </span>
+                    </button>
 
-            {selectedDate && (
-              <button
-                type="button"
-                className="clear-date-btn"
-                onClick={() => setSelectedDate(null)}
-              >
-                Date: {selectedDate} ✕
-              </button>
-            )}
-          </div>
-
-          {loading ? (
-            <div className="empty-state">Loading trail...</div>
-          ) : !viewedProfile ? (
-            <div className="empty-state">
-              <p style={{ marginBottom: "14px" }}>No profiles created yet.</p>
-              <button
-                type="button"
-                className="primary-btn"
-                onClick={() => setShowAuthModal(true)}
-              >
-                Create Account
-              </button>
-            </div>
-          ) : groupedLogs.length === 0 ? (
-            <div className="empty-state">
-              <p>
-                {isOwner
-                  ? 'No entries here yet. Press N or click "+ New" to log your work.'
-                  : `@${viewedProfile.username} has no entries under this filter yet.`}
-              </p>
-            </div>
-          ) : (
-            groupedLogs.map(([dateKey, entries]) => (
-              <section key={dateKey} className="date-group">
-                <h2 className="date-heading">{formatDateHeading(dateKey)}</h2>
-                <div className="entry-list">
-                  {entries.map((entry) => (
-                    <article key={entry.id} className="entry-card">
-                      <div className="entry-top">
-                        <div>
-                          <span className="category-tag">{entry.category}</span>
-                          <h3 className="entry-title">{entry.title}</h3>
-                        </div>
-
-                        {isOwner && (
-                          <div className="card-actions">
+                    {userTags.map((tag) => {
+                      const count = categoryCounts[tag] || 0;
+                      return (
+                        <div key={tag} className="tag-row">
+                          <button
+                            type="button"
+                            className={`tag-nav-btn ${selectedCategory === tag ? "active" : ""}`}
+                            onClick={() => setSelectedCategory(tag)}
+                          >
+                            <span>{tag}</span>
+                            <span className="tag-count">{count}</span>
+                          </button>
+                          <div className="tag-actions">
                             <button
                               type="button"
-                              className="card-icon-btn"
-                              title="Edit entry"
-                              onClick={() => {
-                                setEditingEntry(entry);
-                                setShowEntryModal(true);
-                              }}
+                              className="tag-action-btn"
+                              title="Rename tag"
+                              onClick={() => handleRenameTag(tag)}
                             >
                               <EditIcon />
                             </button>
                             <button
                               type="button"
-                              className="card-icon-btn danger"
-                              title="Delete entry"
-                              onClick={() => handleDeleteEntry(entry.id)}
+                              className="tag-action-btn danger"
+                              title="Delete tag"
+                              onClick={() => handleDeleteTag(tag)}
                             >
                               <TrashIcon />
                             </button>
                           </div>
-                        )}
-                      </div>
+                        </div>
+                      );
+                    })}
+                  </nav>
+                </div>
 
-                      {entry.proof_url && (
-                        <a
-                          href={entry.proof_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="proof-link"
+                <div className="add-tag-form">
+                  {addingTag ? (
+                    <form
+                      onSubmit={handleAddTagSubmit}
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "8px",
+                      }}
+                    >
+                      <input
+                        type="text"
+                        autoFocus
+                        placeholder="e.g., DSA, Aptitude, Reading"
+                        value={tagDraft}
+                        onChange={(e) => setTagDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "6px" }}>
+                        <button
+                          type="submit"
+                          className="primary-btn"
+                          style={{ flex: 1, height: "32px" }}
                         >
-                          <ExternalLinkIcon />
-                          <span>View Proof</span>
-                        </a>
-                      )}
-
-                      {entry.notes && (
-                        <div className="entry-notes">{entry.notes}</div>
-                      )}
-                    </article>
-                  ))}
+                          Add
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost-btn"
+                          onClick={() => {
+                            setAddingTag(false);
+                            setTagDraft("");
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      className="add-tag-btn"
+                      onClick={() => setAddingTag(true)}
+                    >
+                      <PlusIcon />
+                      <span>Add Tag</span>
+                    </button>
+                  )}
                 </div>
-              </section>
-            ))
+              </div>
+            </aside>
           )}
-        </main>
 
-        <aside className="right-sidebar">
-          {viewedProfile && (
-            <div className="side-card">
-              <div className="profile-card-top">
-                <Avatar profile={viewedProfile} sizeClass="avatar-xl" />
-                <div>
-                  <div className="profile-name">
-                    {viewedProfile.display_name || viewedProfile.username}
-                  </div>
-                  <div className="profile-handle mono">
-                    @{viewedProfile.username}
-                  </div>
-                </div>
-                {viewedProfile.bio && (
-                  <p className="profile-bio">{viewedProfile.bio}</p>
+          <main className="center-feed">
+            {sharedGateNotice && (
+              <div className="notice-banner" style={{ marginBottom: "16px" }}>
+                {sharedGateNotice}
+              </div>
+            )}
+
+            <div className="feed-header">
+              <div>
+                <h1 className="feed-title">
+                  {isOwner
+                    ? selectedCategory === "All"
+                      ? "Daily Trail"
+                      : selectedCategory
+                    : `${viewedProfile?.display_name || viewedProfile?.username}'s Trail`}
+                </h1>
+                <p className="feed-meta">
+                  {filteredLogs.length}{" "}
+                  {filteredLogs.length === 1 ? "entry" : "entries"}
+                  {selectedDate ? ` on ${selectedDate}` : ""}
+                </p>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  flexWrap: "wrap",
+                }}
+              >
+                {!isOwner && myProfile && (
+                  <button
+                    type="button"
+                    className="accent-outline-btn"
+                    onClick={() => openProfile(myProfile)}
+                  >
+                    <ArrowLeftIcon />
+                    <span>Back to My Trail</span>
+                  </button>
+                )}
+
+                {selectedDate && (
+                  <button
+                    type="button"
+                    className="clear-date-btn"
+                    onClick={() => setSelectedDate(null)}
+                  >
+                    Date: {selectedDate} ✕
+                  </button>
                 )}
               </div>
+            </div>
 
-              <div className="profile-stats-grid">
-                <div>
-                  <div className="mini-stat-num mono">{currentStreak}</div>
-                  <div className="mini-stat-lbl">Streak</div>
-                </div>
-                <div>
-                  <div className="mini-stat-num mono">{longestStreak}</div>
-                  <div className="mini-stat-lbl">Best</div>
-                </div>
-                <div>
-                  <div className="mini-stat-num mono">{totalEntries}</div>
-                  <div className="mini-stat-lbl">Proofs</div>
-                </div>
+            {loading ? (
+              <div className="empty-state">Loading trail...</div>
+            ) : groupedLogs.length === 0 ? (
+              <div className="empty-state">
+                <p>
+                  {isOwner
+                    ? 'No entries here yet. Press N or click "+ New" to log what you completed today.'
+                    : `@${viewedProfile?.username} has no entries here yet.`}
+                </p>
+              </div>
+            ) : (
+              groupedLogs.map(([dateKey, entries]) => (
+                <section key={dateKey} className="date-group">
+                  <h2 className="date-heading">{formatDateHeading(dateKey)}</h2>
+                  <div className="entry-list">
+                    {entries.map((entry) => (
+                      <article key={entry.id} className="entry-card">
+                        <div className="entry-top">
+                          <div>
+                            <span className="category-tag">
+                              {entry.category}
+                            </span>
+                            <h3 className="entry-title">{entry.title}</h3>
+                          </div>
+
+                          {isOwner && (
+                            <div className="card-actions">
+                              <button
+                                type="button"
+                                className="card-icon-btn"
+                                title="Edit entry"
+                                onClick={() => {
+                                  setEditingEntry(entry);
+                                  setShowEntryModal(true);
+                                }}
+                              >
+                                <EditIcon />
+                              </button>
+                              <button
+                                type="button"
+                                className="card-icon-btn danger"
+                                title="Delete entry"
+                                onClick={() => handleDeleteEntry(entry.id)}
+                              >
+                                <TrashIcon />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {entry.proof_url && (
+                          <a
+                            href={entry.proof_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="proof-link"
+                          >
+                            <ExternalLinkIcon />
+                            <span>View Proof</span>
+                          </a>
+                        )}
+
+                        {entry.notes && (
+                          <div className="entry-notes">{entry.notes}</div>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              ))
+            )}
+          </main>
+
+          {viewedProfile && (
+            <aside
+              className="edge-rail edge-right"
+              aria-label="Profile sidebar"
+            >
+              <div className="rail-collapsed-strip">
+                <Avatar profile={viewedProfile} />
+                <span className="rail-vertical-label">Profile</span>
               </div>
 
-              {isOwner && myProfile && (
-                <div className="profile-controls">
+              <div className="rail-expanded-body">
+                {!isOwner && myProfile && (
                   <button
                     type="button"
-                    className="control-btn"
-                    onClick={handleUpdateAvatar}
+                    className="accent-outline-btn"
+                    style={{ width: "100%" }}
+                    onClick={() => openProfile(myProfile)}
                   >
-                    <span className="control-btn-left">
-                      <CameraIcon />
-                      <span>Profile Photo</span>
-                    </span>
-                    <span className="status-pill">Edit</span>
+                    <ArrowLeftIcon />
+                    <span>Back to My Trail</span>
                   </button>
+                )}
 
-                  <button
-                    type="button"
-                    className="control-btn"
-                    onClick={handleTogglePrivacy}
-                  >
-                    <span className="control-btn-left">
-                      {myProfile.is_private ? <LockIcon /> : <GlobeIcon />}
-                      <span>Visibility</span>
-                    </span>
-                    <span className="status-pill">
-                      {myProfile.is_private ? "Private" : "Public"}
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {publicProfiles.length > 1 && (
-            <div className="side-card">
-              <div className="side-heading">Trails</div>
-              <div className="community-list">
-                {publicProfiles.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={`community-item ${
-                      viewedProfile?.id === p.id ? "active" : ""
-                    }`}
-                    onClick={() => {
-                      setSelectedDate(null);
-                      setSelectedCategory("All");
-                      loadAppData(p.id);
-                    }}
-                  >
-                    <Avatar profile={p} />
-                    <div>
-                      <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>
-                        {p.display_name || p.username}
-                      </div>
-                      <div
-                        style={{
-                          fontSize: "0.74rem",
-                          color: "var(--text-muted)",
-                        }}
-                      >
-                        @{p.username}
-                      </div>
+                <div className="profile-card-top">
+                  <Avatar profile={viewedProfile} sizeClass="avatar-xl" />
+                  <div>
+                    <div className="profile-name">
+                      {viewedProfile.display_name || viewedProfile.username}
                     </div>
+                    <div className="profile-handle mono">
+                      @{viewedProfile.username}
+                    </div>
+                  </div>
+                  {viewedProfile.bio && (
+                    <p className="profile-bio">{viewedProfile.bio}</p>
+                  )}
+                </div>
+
+                <div className="profile-stats-grid">
+                  <div>
+                    <div className="mini-stat-num mono">{currentStreak}</div>
+                    <div className="mini-stat-lbl">Streak</div>
+                  </div>
+                  <div>
+                    <div className="mini-stat-num mono">{longestStreak}</div>
+                    <div className="mini-stat-lbl">Best</div>
+                  </div>
+                  <div>
+                    <div className="mini-stat-num mono">{totalEntries}</div>
+                    <div className="mini-stat-lbl">Entries</div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  style={{ width: "100%", justifyContent: "center" }}
+                  onClick={handleCopyProfileLink}
+                >
+                  <LinkIcon />
+                  <span>{copiedLink ? "Link Copied" : "Share Trail Link"}</span>
+                </button>
+
+                {visibleProfiles.length > 1 && !isGuestDirectLink && (
+                  <div>
+                    <div className="side-heading">Community Users</div>
+                    <div className="community-list">
+                      {visibleProfiles.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`community-item ${
+                            viewedProfile?.id === p.id ? "active" : ""
+                          }`}
+                          onClick={() => openProfile(p)}
+                        >
+                          <Avatar profile={p} />
+                          <div>
+                            <div
+                              style={{ fontSize: "0.85rem", fontWeight: 600 }}
+                            >
+                              {p.display_name || p.username}{" "}
+                              {p.id === session?.user?.id ? "(You)" : ""}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: "0.74rem",
+                                color: "var(--text-muted)",
+                              }}
+                            >
+                              @{p.username}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {!isOwner && (
+                  <button
+                    type="button"
+                    className="report-btn"
+                    disabled={Boolean(reportedIds[viewedProfile.id])}
+                    onClick={() => handleReportProfile(viewedProfile)}
+                  >
+                    {reportedIds[viewedProfile.id] ? "Reported" : "Report User"}
                   </button>
-                ))}
+                )}
               </div>
-            </div>
+            </aside>
           )}
-        </aside>
-      </div>
+        </div>
+      )}
 
       <footer className="site-footer">
         <div className="footer-inner">
           <span>
-            © 2026 ProofTrail · Made by Yuhanna Reang. All rights reserved.
+            © 2026 {BRAND_NAME} · Made by Yuhanna Reang. All rights reserved.
           </span>
-          <span className="mono" style={{ fontSize: "0.75rem" }}>
-            Built for daily consistency
-          </span>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => setShowFeedbackModal(true)}
+          >
+            <MessageIcon />
+            <span>Suggestions</span>
+          </button>
         </div>
       </footer>
 
       {showAuthModal && (
         <AuthModal
+          brandName={BRAND_NAME}
+          initialMode={authModalMode}
           onClose={() => setShowAuthModal(false)}
           onSuccess={() => loadAppData()}
         />
@@ -739,11 +1102,23 @@ export default function App() {
         <EntryModal
           userId={session.user.id}
           existingEntry={editingEntry}
+          availableTags={userTags}
           onClose={() => {
             setShowEntryModal(false);
             setEditingEntry(null);
           }}
-          onSaved={() => loadAppData(session.user.id)}
+          onSaved={async (savedTag) => {
+            await ensureSavedTag(savedTag);
+            await loadAppData(session.user.id);
+          }}
+        />
+      )}
+
+      {showFeedbackModal && (
+        <FeedbackModal
+          userId={session?.user?.id}
+          defaultName={myProfile?.username || ""}
+          onClose={() => setShowFeedbackModal(false)}
         />
       )}
     </div>
