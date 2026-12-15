@@ -1571,3 +1571,62 @@ textarea:focus {
     grid-template-columns: 1fr;
   }
 }
+.preview-version-badge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.preview-feature-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.preview-pill-tab {
+  background-color: var(--surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.preview-pill-tab:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+.preview-pill-tab.active {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.preview-vis-badge {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.preview-proof-row {
+  margin-top: 6px;
+  font-size: 0.76rem;
+  color: var(--accent);
+}
+
+.preview-heat-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}

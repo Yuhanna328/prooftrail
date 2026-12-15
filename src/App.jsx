@@ -187,7 +187,7 @@ export default function App() {
           allVisible[0] ||
           null;
       } else {
-        activeProfile = allVisible[0] || null;
+        activeProfile = null;
       }
 
       setViewedProfile(activeProfile);
@@ -479,6 +479,9 @@ export default function App() {
               if (myProfile) {
                 window.history.replaceState(null, "", "/");
                 loadAppData(myProfile.id);
+              } else {
+                window.history.replaceState(null, "", "/");
+                loadAppData();
               }
             }}
           >
@@ -1076,7 +1079,8 @@ export default function App() {
       <footer className="site-footer">
         <div className="footer-inner">
           <span>
-            © 2026 {BRAND_NAME} · Made by Yuhanna Reang. All rights reserved.
+            © 2026–2027 {BRAND_NAME} · Made by Yuhanna Reang. All rights
+            reserved.
           </span>
           <button
             type="button"
